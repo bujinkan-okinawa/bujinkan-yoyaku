@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>武仁舘 出欠</title>
+<style>
+  :root{
+    --navy:#1F3A5F; --navy-d:#16293f; --ink:#222; --sub:#6b7280;
+    --line:#e5e7eb; --bg:#f6f7f9; --ok:#137a4a; --late:#b36b00; --abs:#9b1c1c;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+       font-size:15px;line-height:1.5;padding-bottom:80px}
+
+  header{position:sticky;top:0;z-index:20;background:var(--navy);color:#fff;padding:10px 14px}
+  header h1{margin:0;font-size:15px;font-weight:700;letter-spacing:.02em}
+  header .meta{font-size:11px;color:#c8d4e8;margin-top:2px}
+
+  .bar{display:flex;gap:8px;align-items:center;padding:10px 14px;background:#fff;
+       border-bottom:1px solid var(--line);flex-wrap:wrap}
+  input[type=date]{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+
+  .chips{display:flex;gap:8px;padding:10px 14px;overflow-x:auto;background:#fff;
+         border-bottom:1px solid var(--line)}
+  .chip{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:999px;
+        padding:8px 14px;font-size:13px;cursor:pointer}
+  .chip.on{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:700}
+  .chip small{display:block;font-size:10px;opacity:.75;font-weight:400}
+
+  .wrap{padding:14px}
+  .sec{margin-bottom:18px}
+  .sec h2{font-size:12px;color:var(--sub);margin:0 0 8px;font-weight:700;letter-spacing:.04em}
+
+  .row{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);
+       border-radius:10px;padding:10px;margin-bottom:8px}
+  .row.done{border-color:#c7d7ea;background:#fbfdff}
+  .who{flex:1;min-width:0}
+  .who .nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who .sb{font-size:11px;color:var(--sub);margin-top:1px}
+  .btns{display:flex;gap:4px;flex:0 0 auto}
+  .b{border:1px solid var(--line);background:#fff;border-radius:8px;width:38px;height:38px;
+     font-size:11px;font-weight:700;color:var(--sub);cursor:pointer;padding:0}
+  .b.on-attend{background:var(--ok);border-color:var(--ok);color:#fff}
+  .b.on-late{background:var(--late);border-color:var(--late);color:#fff}
+  .b.on-visit{background:#4b5563;border-color:#4b5563;color:#fff}
+  .b.on-absent{background:var(--abs);border-color:var(--abs);color:#fff}
+
+  .tag{display:inline-block;font-size:10px;font-weight:700;border-radius:4px;
+       padding:1px 5px;margin-left:5px;vertical-align:1px}
+  .tag.walkin{background:#e8f1fb;color:#1F3A5F}
+  .tag.noshow{background:#fdeaea;color:var(--abs)}
+
+  .search{width:100%;font:inherit;padding:9px 10px;border:1px solid var(--line);
+          border-radius:8px;margin-bottom:8px;background:#fff}
+
+  footer{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);
+         padding:10px 14px;display:flex;gap:8px;align-items:center}
+  .btn{flex:1;border:0;border-radius:10px;padding:12px;font:inherit;font-weight:700;cursor:pointer}
+  .btn.primary{background:var(--navy);color:#fff}
+  .btn.ghost{background:#eef1f5;color:var(--navy)}
+
+  .note{font-size:12px;color:var(--sub);padding:6px 0}
+  .empty{background:#fff;border:1px dashed var(--line);border-radius:10px;padding:24px 14px;
+         text-align:center;color:var(--sub);font-size:13px}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:#111;color:#fff;
+         padding:9px 16px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .2s;
+         pointer-events:none;z-index:50;max-width:90%;text-align:center}
+  .toast.show{opacity:.94}
+  .toast.err{background:var(--abs)}
+  .gate{padding:28px 18px;text-align:center;color:var(--sub);font-size:14px}
+  .gate b{display:block;color:var(--ink);font-size:15px;margin-bottom:8px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>武仁舘 出欠入力</h1>
+  <div class="meta" id="meta">読み込み中…</div>
+</header>
+
+<div id="app" hidden>
+  <div class="bar">
+    <input type="date" id="date">
+    <span class="note" id="sync"></span>
+  </div>
+  <div class="chips" id="chips"></div>
+
+  <div class="wrap">
+    <div class="sec" id="secReserved">
+      <h2>予約あり</h2>
+      <div id="listReserved"></div>
+    </div>
+    <div class="sec">
+      <h2>未定・キャンセル（来場すれば飛び入り）</h2>
+      <input class="search" id="q" placeholder="氏名・カナ・会員IDで絞り込み">
+      <div id="listOthers"></div>
+    </div>
+  </div>
+
+  <footer>
+    <button class="btn ghost" id="reload">再読込</button>
+    <button class="btn primary" id="absentAll">未入力を欠席に</button>
+  </footer>
+</div>
+
+<div class="gate" id="gate">読み込み中…</div>
+<div class="toast" id="toast"></div>
+<script>
+  /**
+   * 武仁舘 リーダー用 出欠入力画面（GitHub Pages）
+   * Apps Script とは text/plain の POST で JSON をやり取りします（12_Booking.gs の dispatchApi_）。
+   * 合言葉は URL の「#k=…」で受け取ります。# より後ろは GitHub のサーバーには送られません。
+   */
+  var GAS_URL = 'https://script.google.com/macros/s/AKfycbza_1ROShhfxcEoDEoqIKYxcNBIFTsSvIeJhAZ57XaZF13R5By0ogD_t6dtzMutRHzm9g/exec';
+
+  var auth = null;        // {key, name}
+  var state = { dateKey:'', sessions:[], sessionId:'', roster:null, filter:'' };
+
+  // ------------------------------------------------------------
+  // 起動
+  // ------------------------------------------------------------
+  function urlKey() {
+    var m = location.hash.match(/[#&]k=([^&]+)/) || location.search.match(/[?&]k=([^&]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  function boot() {
+    var key = urlKey();
+    if (!key) {
+      gate('権限がありません', 'リーダー用のリンクからお開きください。\nLINEのトークで「出欠」と送ると届きます。');
+      return;
+    }
+    var name = localStorage.getItem('bujinkan_recorder') || '';
+    if (!name) {
+      name = window.prompt('記録者のお名前を入力してください（例：田中先生）') || '';
+      if (name) localStorage.setItem('bujinkan_recorder', name);
+    }
+    auth = { key: key, name: name };
+    start();
+  }
+
+  function start() {
+    var d = new Date();
+    var key = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    document.getElementById('date').value = key;
+    loadDay(key);
+  }
+
+  function gate(title, msg) {
+    document.getElementById('gate').innerHTML =
+      '<b>' + esc(title) + '</b>' + esc(msg || '').replace(/\n/g, '<br>');
+    document.getElementById('gate').hidden = false;
+    document.getElementById('app').hidden = true;
+    document.getElementById('meta').textContent = '';
+  }
+
+  // ------------------------------------------------------------
+  // 日付とクラスの読み込み
+  // ------------------------------------------------------------
+  function loadDay(dateKey) {
+    api('apiBootstrap', [auth, dateKey], function (res) {
+      if (!res.ok) { gate('開けませんでした', res.message); return; }
+
+      document.getElementById('gate').hidden = true;
+      document.getElementById('app').hidden = false;
+      document.getElementById('meta').textContent =
+        '記録者：' + res.recorder + '　/　' + res.dateLabel;
+
+      state.dateKey = res.dateKey;
+      state.sessions = res.sessions;
+      renderChips();
+
+      if (res.sessions.length) {
+        selectSession(res.sessions[0].sessionId);
+      } else {
+        state.sessionId = '';
+        state.roster = null;
+        document.getElementById('listReserved').innerHTML =
+          '<div class="empty">この日の稽古予定はありません。<br>カレンダーを取り込むと表示されます。</div>';
+        document.getElementById('listOthers').innerHTML = '';
+      }
+    }, function (e) {
+      gate('通信に失敗しました', String(e && e.message ? e.message : e));
+    });
+  }
+
+  function renderChips() {
+    var html = state.sessions.map(function (s) {
+      return '<button class="chip' + (s.sessionId === state.sessionId ? ' on' : '') + '"' +
+        ' data-id="' + esc(s.sessionId) + '">' + esc(s.startTime + ' ' + (s.className || '稽古')) +
+        '<small>予約 ' + esc(s.reservedCount) + '人' + (s.place ? ' / ' + esc(s.place) : '') + '</small></button>';
+    }).join('');
+    var box = document.getElementById('chips');
+    box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll('.chip'), function (el) {
+      el.onclick = function () { selectSession(el.getAttribute('data-id')); };
+    });
+  }
+
+  function selectSession(sessionId) {
+    state.sessionId = sessionId;
+    renderChips();
+    refreshRoster();
+  }
+
+  function refreshRoster(silent) {
+    if (!state.sessionId) return;
+    if (!silent) document.getElementById('sync').textContent = '読み込み中…';
+
+    api('apiGetRoster', [auth, state.sessionId], function (res) {
+      if (!res.ok) { toast(res.message, true); return; }
+      state.roster = res.roster;
+      renderRoster();
+    }, function () {
+      toast('通信に失敗しました', true);
+    });
+  }
+
+  // ------------------------------------------------------------
+  // 名簿の描画
+  // ------------------------------------------------------------
+  function renderRoster() {
+    var r = state.roster;
+    if (!r) return;
+
+    document.getElementById('sync').textContent =
+      '予約 ' + r.reservedCount + ' / 入力済 ' + r.recordedCount +
+      ' / 来場 ' + r.presentCount + '（飛び入り ' + r.walkInCount + '）' +
+      ' / 無断欠席 ' + r.noShowCount + '　(' + r.syncedAt + ')';
+
+    document.getElementById('listReserved').innerHTML = r.reserved.length
+      ? r.reserved.map(rowHtml).join('')
+      : '<div class="empty">この稽古の予約はまだありません。</div>';
+
+    // 未回答者も「未定」として当日名簿に表示します
+    var q = state.filter.toLowerCase();
+    var others = q
+      ? r.others.filter(function (m) {
+          return (m.name + m.kana + m.memberId).toLowerCase().indexOf(q) !== -1;
+        })
+      : r.others;
+    document.getElementById('listOthers').innerHTML = others.length
+      ? others.map(rowHtml).join('')
+      : '<div class="empty">' + (q ? '該当者がいません。' : '対象の会員がいません。') + '</div>';
+
+    bindRows();
+  }
+
+  function rowHtml(m) {
+    var b = function (label, status, cls) {
+      return '<button class="b' + (m.status === status ? ' ' + cls : '') + '"' +
+        ' data-member="' + esc(m.memberId) + '" data-status="' + status + '">' + label + '</button>';
+    };
+
+    // 判定は自動で決まるため、注意が要るものだけバッジで出します
+    var tag = '';
+    if (m.judge === '飛び入り') tag = '<span class="tag walkin">飛び入り</span>';
+    else if (m.judge === '無断欠席') tag = '<span class="tag noshow">無断欠席</span>';
+
+    var sub = esc(m.memberId) + (m.rank ? '・' + esc(m.rank) : '') +
+      (m.reserveState === 'キャンセル' ? '・キャンセル済' : '') +
+      (m.recorder ? '　記録:' + esc(m.recorder) + ' ' + esc(m.recordedAt) : '');
+
+    return '<div class="row' + (m.status ? ' done' : '') + '">' +
+      '<div class="who"><div class="nm">' + esc(m.name) + tag + '</div>' +
+      '<div class="sb">' + sub + '</div></div>' +
+      '<div class="btns">' +
+        b('出席', '出席', 'on-attend') +
+        b('遅刻', '遅刻', 'on-late') +
+        b('見学', '見学', 'on-visit') +
+        b('欠席', '欠席', 'on-absent') +
+      '</div></div>';
+  }
+
+  function bindRows() {
+    Array.prototype.forEach.call(document.querySelectorAll('.b'), function (el) {
+      el.onclick = function () {
+        var memberId = el.getAttribute('data-member');
+        var status = el.getAttribute('data-status');
+        var current = findStatus(memberId);
+        save(memberId, current === status ? '' : status);   // 同じボタンをもう一度押すと取り消し
+      };
+    });
+  }
+
+  function findStatus(memberId) {
+    var all = state.roster.reserved.concat(state.roster.others);
+    for (var i = 0; i < all.length; i++) if (all[i].memberId === memberId) return all[i].status;
+    return '';
+  }
+
+  // ------------------------------------------------------------
+  // 保存
+  // ------------------------------------------------------------
+  function save(memberId, status) {
+    setLocal(memberId, status);      // 先に画面へ反映（体感を速く）
+    renderRoster();
+
+    api('apiSave', [auth, state.sessionId, memberId, status], function (res) {
+      if (!res.ok) { toast(res.message || '保存できませんでした', true); refreshRoster(true); return; }
+      state.roster = res.roster;
+      renderRoster();
+    }, function () {
+      toast('保存に失敗しました。電波状況をご確認のうえ、もう一度タップしてください。', true);
+      refreshRoster(true);
+    });
+  }
+
+  function setLocal(memberId, status) {
+    state.roster.reserved.concat(state.roster.others).forEach(function (m) {
+      if (m.memberId === memberId) m.status = status;
+    });
+  }
+
+  // ------------------------------------------------------------
+  // 画面下のボタン
+  // ------------------------------------------------------------
+  document.getElementById('reload').onclick = function () { refreshRoster(); };
+
+  document.getElementById('absentAll').onclick = function () {
+    if (!state.sessionId) return;
+    if (!window.confirm('予約していて未入力の会員を、まとめて「欠席」にします。\n判定は「無断欠席」として記録され、声かけ対象として抽出できます。\n\nよろしいですか？')) return;
+
+    api('apiMarkRemainingAbsent', [auth, state.sessionId], function (res) {
+      if (!res.ok) { toast(res.message, true); return; }
+      state.roster = res.roster;
+      renderRoster();
+      toast(res.count + ' 人を欠席にしました');
+    }, function () {
+      toast('処理に失敗しました', true);
+    });
+  };
+
+  document.getElementById('date').onchange = function () { loadDay(this.value); };
+
+  document.getElementById('q').oninput = function () {
+    state.filter = this.value.trim();
+    renderRoster();
+  };
+
+  // 他の指導者の入力を取り込むため、30秒ごとに更新
+  setInterval(function () {
+    if (state.sessionId && !document.hidden) refreshRoster(true);
+  }, 30000);
+
+  // ------------------------------------------------------------
+  // 小道具
+  // ------------------------------------------------------------
+  /**
+   * Apps Script の操作を呼びます。
+   * text/plain で送るのは、ブラウザの事前確認（CORS preflight）を避けるためです。
+   */
+  function api(name, args, ok, ng) {
+    fetch(GAS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ api: name, args: args }),
+    }).then(function (r) { return r.json(); }).then(ok).catch(ng);
+  }
+
+  function pad(n) { return ('0' + n).slice(-2); }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  var toastTimer = null;
+  function toast(msg, isError) {
+    var el = document.getElementById('toast');
+    el.textContent = msg;
+    el.className = 'toast show' + (isError ? ' err' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = 'toast'; }, isError ? 4000 : 2000);
+  }
+
+  boot();
+</script>
+</body>
+</html>
