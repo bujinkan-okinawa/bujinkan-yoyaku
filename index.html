@@ -148,6 +148,27 @@
   .sheet .acts{display:flex;gap:8px}
   .sheet .acts .btn{flex:1}
 
+  /* みんなの予約・出席（?view=all） */
+  .switch{display:block;width:100%;text-align:center;background:transparent;border:1px solid var(--line);
+          border-radius:10px;padding:10px;color:var(--navy);font-weight:700;cursor:pointer}
+  .pill.mine{background:var(--navy);color:var(--card)}
+  .pill.att{border-color:var(--add);color:var(--add)}
+  .pill.att.mine{background:var(--add);color:var(--card)}
+  .pill.pend{border-style:dashed;color:var(--sub);border-color:var(--sub)}
+  .legend i.att{border-color:var(--add)} .legend i.mine{background:var(--navy)}
+  .legend i.pend{border-style:dashed;border-color:var(--sub)}
+  .cell.sel{outline:2px solid var(--navy);outline-offset:-2px}
+  .day{display:flex;flex-direction:column;gap:10px}
+  .day h3{margin:4px 0 0;font-size:16px}
+  .sess{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .sess .t{font-weight:700;font-variant-numeric:tabular-nums}
+  .sess .s{font-size:12px;color:var(--sub)}
+  .sess h4{margin:10px 0 6px;font-size:12px;color:var(--sub);font-weight:700}
+  .names{display:flex;flex-wrap:wrap;gap:6px}
+  .names span{background:var(--navy-soft);color:var(--ink);border-radius:999px;padding:3px 10px;font-size:13px}
+  .names span.me{background:var(--navy);color:var(--card);font-weight:700}
+  .names .none{background:transparent;color:var(--sub);padding:0}
+
   .busy{position:fixed;inset:0;z-index:60;background:var(--overlay);display:flex;align-items:center;justify-content:center}
   .busy div{background:var(--card);border-radius:12px;padding:18px 22px;font-size:14px}
 
@@ -164,7 +185,7 @@
 <body>
 <!--BODY-->
 <header class="hdr">
-  <h1>武仁舘 稽古の予約</h1>
+  <h1 id="title">武仁舘 稽古の予約</h1>
   <div class="who" id="who">読み込み中…</div>
 </header>
 
@@ -200,6 +221,31 @@
     <div class="list" id="listView" hidden></div>
 
     <p class="note" id="deadline"></p>
+    <button class="switch" id="toAll">みんなの予約・出席を見る</button>
+  </div>
+</main>
+
+<main id="allApp" hidden>
+  <div class="wrap">
+    <div class="top">
+      <div class="month">
+        <button class="nav" id="aPrev" aria-label="前の月">‹</button>
+        <h2 id="aMon"></h2>
+        <button class="nav" id="aNext" aria-label="次の月">›</button>
+      </div>
+    </div>
+    <div class="cal">
+      <div class="dow"><div>日</div><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div>土</div></div>
+      <div class="grid" id="aGrid"></div>
+    </div>
+    <div class="legend">
+      <span><i></i>予約の人数</span>
+      <span><i class="att"></i>出席の人数</span>
+      <span><i class="pend"></i>出欠未入力</span>
+      <span><i class="mine"></i>自分が入っている日</span>
+    </div>
+    <div class="day" id="aDay"></div>
+    <button class="switch" id="toBook">予約する・取り消す</button>
   </div>
 </main>
 
@@ -232,6 +278,26 @@
     view: 'cal',
     want: {},        // 稽古日ID → 予約したい(true)/したくない(false)。未操作は含めない
   };
+
+  // 「みんなの予約・出席」の表示（?view=all で開いたとき、またはボタンで切り替えたとき）
+  var mode = viewParam() === 'all' ? 'all' : 'book';
+  var al = { data: null, mi: 0, sel: '' };
+
+  /**
+   * URLの view=… を読みます。LINE の「https://liff.line.me/…?view=all」から開くと、
+   * 最初は「liff.state=?view=all」の形で届くので、その中も見ます。
+   */
+  function viewParam() {
+    var q = location.search;
+    var m = q.match(/[?&]view=([^&]+)/);
+    if (m) return decodeURIComponent(m[1]);
+    var ls = q.match(/[?&]liff\.state=([^&]+)/);
+    if (ls) {
+      var inner = decodeURIComponent(ls[1]).match(/[?&]view=([^&]+)/);
+      if (inner) return decodeURIComponent(inner[1]);
+    }
+    return '';
+  }
 
   // ------------------------------------------------------------
   // 起動
@@ -297,12 +363,16 @@
   }
 
   function load() {
+    if (mode === 'all') { loadAll(); return; }
+    document.title = '武仁舘 稽古の予約';
+    el('title').textContent = '武仁舘 稽古の予約';
     if (!window.BOOKING_MOCK) step('④ 予約の情報を読み込んでいます');
     api('apiBookingBootstrap', [auth], function (res) {
       stepDone();
       if (!res.ok) { gate('開けませんでした', res.message); return; }
       setData(res.data, true);
       el('gate').hidden = true;
+      el('allApp').hidden = true;
       el('app').hidden = false;
       el('foot').hidden = false;
     }, function (e) {
@@ -592,6 +662,116 @@
   }
 
   // ------------------------------------------------------------
+  // みんなの予約・出席（会員全員が見られます。出すのは氏名だけ）
+  // ------------------------------------------------------------
+  function loadAll() {
+    document.title = '武仁舘 予約・出席の確認';
+    el('title').textContent = '武仁舘 予約・出席の確認';
+    if (!window.BOOKING_MOCK) step('④ 予約・出席の情報を読み込んでいます');
+    api('apiBookingRoster', [auth], function (res) {
+      stepDone();
+      if (!res.ok) { gate('開けませんでした', res.message); return; }
+      al.data = res.data;
+      al.mi = 0;
+      al.sel = firstDay(al.data.months[0]);
+      el('who').textContent = res.data.name + 'さん';
+      el('gate').hidden = true;
+      el('app').hidden = true;
+      el('foot').hidden = true;
+      el('allApp').hidden = false;
+      renderAll();
+    }, function (e) {
+      stepDone();
+      gate('通信に失敗しました', '電波の良い場所で開き直してください。\n' + String(e && e.message ? e.message : e));
+    });
+  }
+
+  /** 最初に開く日：今日に稽古があれば今日、なければその月で今日以降の最初の稽古日。 */
+  function firstDay(ym) {
+    var list = al.data.sessions.filter(function (s) { return s.date.indexOf(ym) === 0; });
+    var t = al.data.today;
+    var hit = list.filter(function (s) { return s.date >= t; })[0] || list[list.length - 1];
+    return hit ? hit.date : '';
+  }
+
+  function renderAll() {
+    var ym = al.data.months[al.mi];
+    var p = ym.split('-');
+    var y = Number(p[0]), mo = Number(p[1]);
+    var inMonth = al.data.sessions.filter(function (s) { return s.date.indexOf(ym) === 0; });
+    el('aMon').innerHTML = mo + '月<small>' + y + '年・稽古 ' + inMonth.length + '回</small>';
+    el('aPrev').disabled = al.mi === 0;
+    el('aNext').disabled = al.mi >= al.data.months.length - 1;
+
+    var byDate = {};
+    inMonth.forEach(function (s) { (byDate[s.date] = byDate[s.date] || []).push(s); });
+    var first = new Date(y, mo - 1, 1).getDay();
+    var days = new Date(y, mo, 0).getDate();
+    var html = '';
+    for (var i = 0; i < first; i++) html += '<div class="cell blank"></div>';
+    for (var d = 1; d <= days; d++) {
+      var key = ym + '-' + pad(d);
+      var wd = (first + d - 1) % 7;
+      var list = byDate[key] || [];
+      var cls = 'cell' + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : '') +
+        (key < al.data.today ? ' past' : '') + (key === al.data.today ? ' today' : '') +
+        (list.length ? ' has' : '') + (key === al.sel ? ' sel' : '');
+      var pills = list.slice(0, 2).map(allPill).join('');
+      if (list.length > 2) pills += '<span class="pill more">他' + (list.length - 2) + '件</span>';
+      html += list.length
+        ? '<button class="' + cls + '" data-date="' + key + '" aria-label="' + mo + '月' + d + '日"><span class="d">' + d + '</span>' + pills + '</button>'
+        : '<div class="' + cls + '"><span class="d">' + d + '</span></div>';
+    }
+    var rest = (7 - (first + days) % 7) % 7;
+    for (var j = 0; j < rest; j++) html += '<div class="cell blank"></div>';
+    el('aGrid').innerHTML = html;
+    each('#aGrid .cell.has', function (c) {
+      c.onclick = function () {
+        al.sel = c.getAttribute('data-date');
+        renderAll();
+        el('aDay').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+    });
+    renderDay();
+  }
+
+  function allPill(s) {
+    if (s.canceled) return '<span class="pill off">中止</span>';
+    var n = s.names.length;
+    var cls = s.kind === 'attend' ? 'att' : s.kind === 'pending' ? 'pend' : '';
+    var text = s.kind === 'attend' ? '出席' + n : s.kind === 'pending' ? '未入力' : '予約' + n;
+    return '<span class="pill ' + cls + (s.mine ? ' mine' : '') + '">' + text + '</span>';
+  }
+
+  function renderDay() {
+    var list = al.data.sessions.filter(function (s) { return s.date === al.sel; });
+    if (!list.length) { el('aDay').innerHTML = '<p class="note">日付を押すと、その日の予約・出席が出ます。</p>'; return; }
+    var d = new Date(al.sel.replace(/-/g, '/'));
+    var me = al.data.name;
+    el('aDay').innerHTML = '<h3>' + (d.getMonth() + 1) + '月' + d.getDate() + '日（' + WEEK[d.getDay()] + '）</h3>' +
+      list.map(function (s) {
+        var head = s.canceled ? 'この稽古は中止になりました'
+          : s.kind === 'attend' ? '出席した人（' + s.names.length + '人）'
+          : s.kind === 'pending' ? '出欠はまだ入力されていません（予約していた人 ' + s.names.length + '人）'
+          : '予約している人（' + s.names.length + '人）';
+        var names = s.canceled ? '' : s.names.length
+          ? s.names.map(function (n) {
+              var mine = n === me || n === me + '（見学）';
+              return '<span' + (mine ? ' class="me"' : '') + '>' + esc(n) + '</span>';
+            }).join('')
+          : '<span class="none">まだいません</span>';
+        return '<div class="sess"><div class="t">' + esc(s.start) + (s.end ? '〜' + esc(s.end) : '') + '　' + esc(s.cls) + '</div>' +
+          (s.place ? '<div class="s">' + esc(s.place) + '</div>' : '') +
+          '<h4>' + head + '</h4><div class="names">' + names + '</div></div>';
+      }).join('');
+  }
+
+  el('aPrev').onclick = function () { if (al.mi > 0) { al.mi--; al.sel = firstDay(al.data.months[al.mi]); renderAll(); } };
+  el('aNext').onclick = function () { if (al.mi < al.data.months.length - 1) { al.mi++; al.sel = firstDay(al.data.months[al.mi]); renderAll(); } };
+  el('toAll').onclick = function () { mode = 'all'; window.scrollTo(0, 0); loadAll(); };
+  el('toBook').onclick = function () { mode = 'book'; window.scrollTo(0, 0); load(); };
+
+  // ------------------------------------------------------------
   // 小道具
   // ------------------------------------------------------------
   /**
@@ -623,6 +803,7 @@
     el('gate').innerHTML = '<b>' + esc(title) + '</b>' + esc(msg || '').replace(/\n/g, '<br>');
     el('gate').hidden = false;
     el('app').hidden = true;
+    el('allApp').hidden = true;
     el('foot').hidden = true;
     el('who').textContent = '';
   }

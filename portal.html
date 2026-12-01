@@ -187,7 +187,8 @@
     token: '', boot: null, view: 'home',
     members: null,
     // 全体管理
-    range: null, pick: null, calYm: '', summary: null, activeOnly: true, sortBy: 'kana',
+    range: null, summary: null, activeOnly: true, sortBy: 'kana',
+    rankFilter: '', ovYm: '', ovSel: '', calCache: null,
     // 会員個人管理
     q: '', stateFilter: '在籍', member: null, memberTab: 'info', exams: [], editExam: null,
     att: null, attFrom: '', attTo: '', mRange: null, mPick: null, mCalYm: '',
@@ -293,7 +294,7 @@
   // ホーム
   // ------------------------------------------------------------
   var ENTRY_NOTE = {
-    overall: '在籍数・期間ごとの出席日数',
+    overall: '在籍者の一覧、予約・出席のカレンダー、期間ごとの出席日数',
     members: '会員の登録・編集、進級、出欠カレンダー',
     apps:    '会員登録フォームの申込を確認して承認（承認すると予約できるようになります）',
     changes: '会員がフォームで送った登録内容の変更を確認して反映',
@@ -312,26 +313,41 @@
   }
 
   // ------------------------------------------------------------
-  // 全体管理：在籍数＋期間を指定した出席日数
+  // 全体管理
+  //   ① 在籍状況（人数）
+  //   ② 在籍者の一覧（カナ順・段位で絞り込み）
+  //   ③ 予約・出席のカレンダー（月は前後にいくらでも移動できる）
+  //   ④ 出席日数（期間指定。期間はボタンと日付の入力で選ぶ）
   // ------------------------------------------------------------
   function renderOverall() {
-    if (!st.range) {
-      var t = st.boot.today;
-      st.range = { from: t.slice(0, 8) + '01', to: t };
-      st.calYm = t.slice(0, 7);
-    }
-    var head = '<div class="card"><h2>在籍状況</h2><div id="ovStats" class="stats"><span class="muted">読み込み中…</span></div></div>';
-    el('view').innerHTML = head +
-      '<div class="card"><h2>出席日数（期間指定）</h2>' +
-      '<div class="split"><div>' + presetButtons('ov') +
+    var t = st.boot.today;
+    if (!st.range) st.range = { from: t.slice(0, 8) + '01', to: t };
+    if (!st.ovYm) { st.ovYm = t.slice(0, 7); st.ovSel = t; }
+    if (!st.rankFilter) st.rankFilter = 'すべて';
+    if (!st.calCache) st.calCache = {};
+
+    el('view').innerHTML =
+      '<div class="card"><h2>在籍状況</h2><div id="ovStats" class="stats"><span class="muted">読み込み中…</span></div></div>' +
+
+      '<div class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow" style="margin:0">在籍者</h2>' +
+      '<label class="row muted">段位 <select id="ovRank" style="width:auto">' +
+      ['すべて'].concat(st.boot.ranks).map(function (r) { return opt(r, r, st.rankFilter); }).join('') +
+      '</select></label></div><div id="ovMembers" class="muted">読み込み中…</div></div>' +
+
+      '<div class="card"><h2>予約・出席のカレンダー</h2>' +
+      '<div class="split"><div><div id="ovCal"></div>' +
+      '<div class="legend"><span class="dot v">予3</span>予約の人数（これからの稽古）' +
+      '<span class="dot a">出3</span>出席の人数（過ぎた稽古）<span class="dot x">未</span>出欠未入力</div></div>' +
+      '<div id="ovDay" class="muted">読み込み中…</div></div></div>' +
+
+      '<div class="card"><h2>出席日数（期間指定）</h2>' + presetButtons('ov') +
       '<div class="row" style="margin:8px 0"><input type="date" id="ovFrom" value="' + st.range.from + '" style="width:auto">' +
-      '<span>〜</span><input type="date" id="ovTo" value="' + st.range.to + '" style="width:auto"></div>' +
-      '<div id="ovCal"></div><div class="legend">カレンダーで開始日と終了日を順に押すと期間を選べます。太字は稽古日。</div></div>' +
-      '<div><div class="row" style="margin-bottom:8px">' +
+      '<span>〜</span><input type="date" id="ovTo" value="' + st.range.to + '" style="width:auto">' +
+      '<span class="grow"></span>' +
       '<label class="row muted"><input type="checkbox" id="ovActive"' + (st.activeOnly ? ' checked' : '') + '> 在籍者のみ</label>' +
-      '<span class="grow"></span><select id="ovSort" style="width:auto">' +
+      '<select id="ovSort" style="width:auto">' +
       opt('kana', 'カナ順', st.sortBy) + opt('total', '出席日数の多い順', st.sortBy) + opt('rank', '段級順', st.sortBy) +
-      '</select></div><div id="ovTable" class="muted">集計中…</div></div></div></div>';
+      '</select></div><div id="ovTable" class="muted">集計中…</div></div>';
 
     loadMembers(function () {
       if (!el('ovStats')) return;   // 読み込み中に別の画面へ移った
@@ -339,44 +355,125 @@
       var n = function (s) { return m.filter(function (x) { return x.state === s; }).length; };
       el('ovStats').innerHTML = stat('在籍', n('在籍')) + stat('休会', n('休会')) + stat('退会', n('退会')) +
         stat('LINE連携（在籍）', m.filter(function (x) { return x.state === '在籍' && x.line; }).length);
+      drawActiveMembers();
     });
 
-    bindPresets('ov', function (r) { st.range = r; st.calYm = r.to.slice(0, 7); loadSummary(); });
+    el('ovRank').onchange = function () { st.rankFilter = this.value; drawActiveMembers(); };
+    bindPresets('ov', function (r) { st.range = r; loadSummary(); });
     el('ovFrom').onchange = el('ovTo').onchange = function () {
       st.range = { from: el('ovFrom').value, to: el('ovTo').value };
       loadSummary();
     };
     el('ovActive').onchange = function () { st.activeOnly = this.checked; drawSummary(); };
     el('ovSort').onchange = function () { st.sortBy = this.value; drawSummary(); };
+
+    loadCalMonth(st.ovYm);
     loadSummary();
   }
 
+  /** ② 在籍者の一覧（カナ順）。段位を選ぶと、その段位の人だけにします。 */
+  function drawActiveMembers() {
+    if (!el('ovMembers') || !st.members) return;
+    var list = st.members.filter(function (m) {
+      return m.state === '在籍' && (st.rankFilter === 'すべて' || m.rank === st.rankFilter);
+    }).sort(cmpKana);
+    el('ovMembers').className = '';
+    el('ovMembers').innerHTML = list.length
+      ? '<div class="tbl-wrap"><table><thead><tr><th>氏名</th><th>カナ</th><th>段級</th><th>種別</th></tr></thead><tbody>' +
+        list.map(function (m) {
+          return '<tr class="click" data-member="' + esc(m.id) + '"><td>' + esc(m.name) + '</td><td>' + esc(m.kana) +
+            '</td><td>' + esc(m.rank) + '</td><td>' + esc(m.kind) + '</td></tr>';
+        }).join('') + '</tbody></table></div><div class="legend">' + list.length + ' 人' +
+        (can('member') ? '　（名前を押すと会員個人管理を開きます）' : '') + '</div>'
+      : '<span class="muted">' + (st.rankFilter === 'すべて' ? '在籍者はいません。' : st.rankFilter + 'の在籍者はいません。') + '</span>';
+  }
+
+  // ---- ③ 予約・出席のカレンダー ----
+  function loadCalMonth(ym) {
+    st.ovYm = ym;
+    if (st.calCache[ym]) { drawCal(); return; }
+    drawCal();
+    el('ovDay').innerHTML = '<span class="muted">読み込み中…</span>';
+    api('apiPortalCalendar', [ym], function (res) {
+      st.calCache[ym] = res.sessions;
+      if (st.view === 'overall' && st.ovYm === ym) drawCal();
+    }, true);
+  }
+
+  function drawCal() {
+    if (!el('ovCal')) return;
+    var list = st.calCache[st.ovYm] || [];
+    var byDate = {};
+    list.forEach(function (s) { (byDate[s.date] = byDate[s.date] || []).push(s); });
+    var sess = {};
+    Object.keys(byDate).forEach(function (d) { sess[d] = 1; });
+
+    calendar(el('ovCal'), st.ovYm, {
+      sess: sess, sel: st.ovSel,
+      mark: function (key) { return dayMark(byDate[key]); },
+      onNav: function (ym) { st.ovSel = ''; loadCalMonth(ym); },
+      onPick: function (d) { st.ovSel = d; drawCal(); },
+    });
+    drawDay(byDate[st.ovSel] || []);
+  }
+
+  /** カレンダーの日付の下に出す小さな印。1日に複数の稽古があれば合計します。 */
+  function dayMark(list) {
+    if (!list) return '';
+    var live = list.filter(function (s) { return !s.canceled; });
+    if (!live.length) return '<span class="dot">中止</span>';
+    var att = live.filter(function (s) { return s.kind === 'attend'; });
+    if (att.length) return '<span class="dot a">出' + total(att, function (s) { return s.present.length; }) + '</span>';
+    if (live.some(function (s) { return s.kind === 'pending'; })) return '<span class="dot x">未</span>';
+    return '<span class="dot v">予' + total(live, function (s) { return s.reserved.length; }) + '</span>';
+  }
+
+  /** 選んだ日の稽古ごとの予約者・出席者。 */
+  function drawDay(list) {
+    var box = el('ovDay');
+    if (!box) return;
+    box.className = '';
+    if (!st.calCache[st.ovYm]) return;
+    if (!st.ovSel) { box.innerHTML = '<span class="muted">日付を押すと、その日の予約・出席が出ます。</span>'; return; }
+    if (!list.length) { box.innerHTML = '<b>' + esc(dateLabel(st.ovSel)) + '</b><div class="muted">この日の稽古はありません。</div>'; return; }
+
+    var names = function (arr, fn) {
+      return arr.length ? arr.map(fn).join(' ') : '<span class="muted">なし</span>';
+    };
+    var plain = function (n) { return '<span class="tag">' + esc(n) + '</span>'; };
+    box.innerHTML = '<b style="font-size:16px">' + esc(dateLabel(st.ovSel)) + '</b>' + list.map(function (s) {
+      var head = '<div style="margin-top:12px"><b>' + esc(s.start) + (s.end ? '〜' + esc(s.end) : '') + '　' + esc(s.cls) + '</b>' +
+        (s.place ? ' <span class="muted">' + esc(s.place) + '</span>' : '') + '</div>';
+      if (s.canceled) return head + '<div class="muted">中止になりました。</div>';
+      if (s.kind === 'attend') {
+        return head +
+          '<div class="muted" style="margin:6px 0 4px">出席（' + s.present.length + '人）</div>' +
+          names(s.present, function (p) {
+            return '<span class="tag ok">' + esc(p.name) + (p.tags.length ? '（' + esc(p.tags.join('・')) + '）' : '') + '</span>';
+          }) +
+          '<div class="muted" style="margin:8px 0 4px">欠席（' + s.absent.length + '人）</div>' +
+          names(s.absent, function (p) {
+            return '<span class="tag ng">' + esc(p.name) + (p.noShow ? '（無断）' : '') + '</span>';
+          }) +
+          '<div class="muted" style="margin-top:6px">予約していた人：' + s.reserved.length + '人</div>';
+      }
+      return head +
+        '<div class="muted" style="margin:6px 0 4px">' +
+        (s.kind === 'pending' ? '<span class="tag warn">出欠未入力</span> 予約していた人' : '予約している人') +
+        '（' + s.reserved.length + '人）</div>' + names(s.reserved, plain);
+    }).join('');
+  }
+
+  // ---- ④ 出席日数（期間指定） ----
   function loadSummary() {
     if (!st.range.from || !st.range.to || st.range.from > st.range.to) return toast('期間を確認してください', true);
     el('ovFrom').value = st.range.from; el('ovTo').value = st.range.to;
-    drawOvCal();
     el('ovTable').innerHTML = '<span class="muted">集計中…</span>';
     api('apiAttendance', [st.range.from, st.range.to, ''], function (res) {
       st.summary = res;
       if (st.view !== 'overall') return;
-      drawOvCal();
       drawSummary();
     }, true);
-  }
-
-  function drawOvCal() {
-    var sess = {};
-    (st.summary && st.summary.sessionDays || []).forEach(function (d) { sess[d] = 1; });
-    calendar(el('ovCal'), st.calYm, {
-      range: st.range, pick: st.pick, sess: sess,
-      onNav: function (ym) { st.calYm = ym; drawOvCal(); },
-      onPick: function (d) {
-        if (!st.pick) { st.pick = d; drawOvCal(); return; }
-        st.range = st.pick <= d ? { from: st.pick, to: d } : { from: d, to: st.pick };
-        st.pick = null;
-        loadSummary();
-      },
-    });
   }
 
   function drawSummary() {
@@ -1284,7 +1381,7 @@
       if (dow === 0) cls.push('sun');
       if (dow === 6) cls.push('sat');
       if (o.sess && o.sess[key]) cls.push('sess');
-      if (o.pick === key || (!o.pick && o.range && (key === o.range.from || key === o.range.to))) cls.push('edge');
+      if (o.pick === key || o.sel === key || (!o.pick && o.range && (key === o.range.from || key === o.range.to))) cls.push('edge');
       else if (!o.pick && o.range && key > o.range.from && key < o.range.to) cls.push('inr');
       cells += '<button type="button" class="' + cls.join(' ') + '" data-day="' + key + '"><span class="d">' + d + '</span>' +
         (o.mark ? o.mark(key) : '') + '</button>';
@@ -1377,6 +1474,7 @@
   function pad(n) { return ('0' + n).slice(-2); }
   function opt(v, label, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; }
   function stat(label, n) { return '<div class="stat"><small>' + esc(label) + '</small><b>' + esc(n) + '</b></div>'; }
+  function total(list, f) { return list.reduce(function (a, x) { return a + (Number(f(x)) || 0); }, 0); }
   function cmpKana(a, b) { return String(a.kana || a.name).localeCompare(String(b.kana || b.name), 'ja'); }
   function minStr(a, b) { return a < b ? a : b; }
   function maxStr(a, b) { return a > b ? a : b; }
