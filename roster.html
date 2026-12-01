@@ -71,6 +71,18 @@
          pointer-events:none;z-index:50;max-width:90%;text-align:center}
   .toast.show{opacity:.94}
   .toast.err{background:var(--abs)}
+  .btn:disabled{opacity:.55;cursor:default}
+  .done-layer{position:fixed;inset:0;z-index:60;background:rgba(246,247,249,.97);display:flex;
+              align-items:center;justify-content:center;padding:24px}
+  .done-layer[hidden]{display:none}
+  .done-box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:26px 20px;
+            width:100%;max-width:360px;text-align:center}
+  .done-box .mark{width:56px;height:56px;border-radius:50%;background:var(--ok);color:#fff;
+                  font-size:30px;line-height:56px;margin:0 auto 12px}
+  .done-box h2{margin:0 0 6px;font-size:18px}
+  .done-box p{margin:4px 0;font-size:14px;color:var(--sub)}
+  .done-box .sum{color:var(--ink);font-weight:700;margin:12px 0}
+  .done-box .btn{display:block;width:100%;margin-top:10px}
   .gate{padding:28px 18px;text-align:center;color:var(--sub);font-size:14px}
   .gate b{display:block;color:var(--ink);font-size:15px;margin-bottom:8px}
 </style>
@@ -103,8 +115,20 @@
 
   <footer>
     <button class="btn ghost" id="reload">再読込</button>
-    <button class="btn primary" id="absentAll">未入力を欠席に</button>
+    <button class="btn primary" id="absentAll">出欠確認を完了する</button>
   </footer>
+</div>
+
+<div class="done-layer" id="doneLayer" hidden>
+  <div class="done-box" role="dialog" aria-modal="true">
+    <div class="mark">✓</div>
+    <h2>出欠確認が完了しました</h2>
+    <p id="doneSession"></p>
+    <p class="sum" id="doneSum"></p>
+    <p id="doneNote"></p>
+    <button class="btn primary" id="doneLine">LINE に戻る</button>
+    <button class="btn ghost" id="doneBack">入力を続ける</button>
+  </div>
 </div>
 
 <div class="gate" id="gate">読み込み中…</div>
@@ -171,6 +195,7 @@
         '記録者：' + res.recorder + '　/　' + res.dateLabel;
 
       state.dateKey = res.dateKey;
+      state.lineUrl = /^https:\/\/line\.me\//.test(res.lineUrl || '') ? res.lineUrl : '';
       state.sessions = res.sessions;
       renderChips();
 
@@ -322,17 +347,66 @@
   document.getElementById('reload').onclick = function () { refreshRoster(); };
 
   document.getElementById('absentAll').onclick = function () {
-    if (!state.sessionId) return;
-    if (!window.confirm('予約していて未入力の会員を、まとめて「欠席」にします。\n判定は「無断欠席」として記録され、声かけ対象として抽出できます。\n\nよろしいですか？')) return;
+    var btn = this;
+    if (!state.sessionId) { toast('この日の稽古がありません', true); return; }
+    if (btn.disabled) return;
+
+    var left = state.roster
+      ? state.roster.reserved.filter(function (m) { return !m.status; }).length : 0;
+    var msg = left
+      ? '出欠確認を完了します。\n\n予約していて未入力の ' + left + ' 人を「欠席」にします。\n（判定は「無断欠席」として記録されます）\n\nよろしいですか？'
+      : '出欠確認を完了します。よろしいですか？';
+    if (!window.confirm(msg)) return;
+
+    // 押したことが分かるように、終わるまでボタンを「処理中…」にします（二度押しも防ぎます）
+    var label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '処理中…';
+    var restore = function () { btn.disabled = false; btn.textContent = label; };
 
     api('apiMarkRemainingAbsent', [auth, state.sessionId], function (res) {
-      if (!res.ok) { toast(res.message, true); return; }
+      restore();
+      if (!res.ok) { toast(res.message || '処理に失敗しました', true); return; }
       state.roster = res.roster;
       renderRoster();
-      toast(res.count + ' 人を欠席にしました');
+      showDone(res.count);
     }, function () {
-      toast('処理に失敗しました', true);
+      restore();
+      toast('処理に失敗しました。電波状況をご確認のうえ、もう一度押してください。', true);
     });
+  };
+
+  // ------------------------------------------------------------
+  // 完了の画面（数秒後に LINE のトーク画面へ戻ります）
+  // ------------------------------------------------------------
+  var doneTimer = null;
+
+  function showDone(count) {
+    var r = state.roster;
+    var s = r.session || {};
+    document.getElementById('doneSession').textContent =
+      (s.label || '') + ' ' + (s.startTime || '') + ' ' + (s.className || '稽古');
+    document.getElementById('doneSum').textContent =
+      '来場 ' + r.presentCount + ' 人 ／ 入力済み ' + r.recordedCount + ' 人' +
+      (count ? '（今回 ' + count + ' 人を欠席にしました）' : '');
+    document.getElementById('doneNote').textContent = state.lineUrl
+      ? '3秒後に LINE に戻ります…' : 'この画面は閉じて構いません。';
+    document.getElementById('doneLine').hidden = !state.lineUrl;
+    document.getElementById('doneLayer').hidden = false;
+
+    clearTimeout(doneTimer);
+    if (state.lineUrl) doneTimer = setTimeout(backToLine, 3000);
+  }
+
+  function backToLine() {
+    clearTimeout(doneTimer);
+    if (state.lineUrl) location.href = state.lineUrl;
+  }
+
+  document.getElementById('doneLine').onclick = backToLine;
+  document.getElementById('doneBack').onclick = function () {
+    clearTimeout(doneTimer);
+    document.getElementById('doneLayer').hidden = true;
   };
 
   document.getElementById('date').onchange = function () { loadDay(this.value); };
