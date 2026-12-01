@@ -85,6 +85,10 @@
   .stat{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
   .stat small{display:block;color:var(--sub);font-size:12px}
   .stat b{font-size:22px;font-variant-numeric:tabular-nums}
+  .stat.link{display:block;width:100%;text-align:left;background:var(--card);font:inherit;color:inherit;
+             cursor:pointer;border-color:var(--navy)}
+  .stat.link small{color:var(--navy);font-weight:700}
+  .stat.link:hover{background:var(--navy-soft)}
 
   .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
   table{border-collapse:collapse;width:100%;font-size:14px}
@@ -188,7 +192,7 @@
     members: null,
     // 全体管理
     range: null, summary: null, activeOnly: true, sortBy: 'kana',
-    rankFilter: '', ovYm: '', ovSel: '', calCache: null,
+    ovYm: '', ovSel: '', calCache: null,
     // 会員個人管理
     q: '', stateFilter: '在籍', member: null, memberTab: 'info', exams: [], editExam: null,
     att: null, attFrom: '', attTo: '', mRange: null, mPick: null, mCalYm: '',
@@ -294,7 +298,7 @@
   // ホーム
   // ------------------------------------------------------------
   var ENTRY_NOTE = {
-    overall: '在籍者の一覧、予約・出席のカレンダー、期間ごとの出席日数',
+    overall: '在籍状況、予約・出席のカレンダー、期間ごとの出席日数',
     members: '会員の登録・編集、進級、出欠カレンダー',
     apps:    '会員登録フォームの申込を確認して承認（承認すると予約できるようになります）',
     changes: '会員がフォームで送った登録内容の変更を確認して反映',
@@ -314,25 +318,18 @@
 
   // ------------------------------------------------------------
   // 全体管理
-  //   ① 在籍状況（人数）
-  //   ② 在籍者の一覧（カナ順・段位で絞り込み）
-  //   ③ 予約・出席のカレンダー（月は前後にいくらでも移動できる）
-  //   ④ 出席日数（期間指定。期間はボタンと日付の入力で選ぶ）
+  //   ① 在籍状況（人数）。「在籍」「休会」「退会」を押すと会員個人管理の一覧（その状態の人）へ移ります
+  //   ② 予約・出席のカレンダー（月は前後にいくらでも移動できる）
+  //   ③ 出席日数（期間指定。期間はボタンと日付の入力で選ぶ）
   // ------------------------------------------------------------
   function renderOverall() {
     var t = st.boot.today;
     if (!st.range) st.range = { from: t.slice(0, 8) + '01', to: t };
     if (!st.ovYm) { st.ovYm = t.slice(0, 7); st.ovSel = t; }
-    if (!st.rankFilter) st.rankFilter = 'すべて';
     if (!st.calCache) st.calCache = {};
 
     el('view').innerHTML =
       '<div class="card"><h2>在籍状況</h2><div id="ovStats" class="stats"><span class="muted">読み込み中…</span></div></div>' +
-
-      '<div class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow" style="margin:0">在籍者</h2>' +
-      '<label class="row muted">段位 <select id="ovRank" style="width:auto">' +
-      ['すべて'].concat(st.boot.ranks).map(function (r) { return opt(r, r, st.rankFilter); }).join('') +
-      '</select></label></div><div id="ovMembers" class="muted">読み込み中…</div></div>' +
 
       '<div class="card"><h2>予約・出席のカレンダー</h2>' +
       '<div class="split"><div><div id="ovCal"></div>' +
@@ -353,12 +350,24 @@
       if (!el('ovStats')) return;   // 読み込み中に別の画面へ移った
       var m = st.members;
       var n = function (s) { return m.filter(function (x) { return x.state === s; }).length; };
-      el('ovStats').innerHTML = stat('在籍', n('在籍')) + stat('休会', n('休会')) + stat('退会', n('退会')) +
+      // 「在籍」「休会」「退会」を押すと、会員個人管理の一覧をその状態で開きます（会員を見る権限がある人だけ）
+      var linkStat = function (s) {
+        return can('member')
+          ? '<button type="button" class="stat link" data-ovstate="' + s + '" title="会員個人管理で' + s + 'の一覧を開きます">' +
+            '<small>' + s + ' ›</small><b>' + n(s) + '</b></button>'
+          : stat(s, n(s));
+      };
+      el('ovStats').innerHTML = linkStat('在籍') + linkStat('休会') + linkStat('退会') +
         stat('LINE連携（在籍）', m.filter(function (x) { return x.state === '在籍' && x.line; }).length);
-      drawActiveMembers();
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ovstate]'), function (b) {
+        b.onclick = function () {
+          st.stateFilter = b.getAttribute('data-ovstate');
+          st.q = '';
+          go('members');
+        };
+      });
     });
 
-    el('ovRank').onchange = function () { st.rankFilter = this.value; drawActiveMembers(); };
     bindPresets('ov', function (r) { st.range = r; loadSummary(); });
     el('ovFrom').onchange = el('ovTo').onchange = function () {
       st.range = { from: el('ovFrom').value, to: el('ovTo').value };
@@ -371,24 +380,7 @@
     loadSummary();
   }
 
-  /** ② 在籍者の一覧（カナ順）。段位を選ぶと、その段位の人だけにします。 */
-  function drawActiveMembers() {
-    if (!el('ovMembers') || !st.members) return;
-    var list = st.members.filter(function (m) {
-      return m.state === '在籍' && (st.rankFilter === 'すべて' || m.rank === st.rankFilter);
-    }).sort(cmpKana);
-    el('ovMembers').className = '';
-    el('ovMembers').innerHTML = list.length
-      ? '<div class="tbl-wrap"><table><thead><tr><th>氏名</th><th>カナ</th><th>段級</th><th>種別</th></tr></thead><tbody>' +
-        list.map(function (m) {
-          return '<tr class="click" data-member="' + esc(m.id) + '"><td>' + esc(m.name) + '</td><td>' + esc(m.kana) +
-            '</td><td>' + esc(m.rank) + '</td><td>' + esc(m.kind) + '</td></tr>';
-        }).join('') + '</tbody></table></div><div class="legend">' + list.length + ' 人' +
-        (can('member') ? '　（名前を押すと会員個人管理を開きます）' : '') + '</div>'
-      : '<span class="muted">' + (st.rankFilter === 'すべて' ? '在籍者はいません。' : st.rankFilter + 'の在籍者はいません。') + '</span>';
-  }
-
-  // ---- ③ 予約・出席のカレンダー ----
+  // ---- ② 予約・出席のカレンダー ----
   function loadCalMonth(ym) {
     st.ovYm = ym;
     if (st.calCache[ym]) { drawCal(); return; }
@@ -464,7 +456,7 @@
     }).join('');
   }
 
-  // ---- ④ 出席日数（期間指定） ----
+  // ---- ③ 出席日数（期間指定） ----
   function loadSummary() {
     if (!st.range.from || !st.range.to || st.range.from > st.range.to) return toast('期間を確認してください', true);
     el('ovFrom').value = st.range.from; el('ovTo').value = st.range.to;
