@@ -271,7 +271,7 @@
     { id: 'apps',    label: '入会申込',     need: 'memberEdit' },
     { id: 'changes', label: '変更申請',     need: 'memberEdit' },
     { id: 'fee',     label: '徴収管理',     need: 'fee' },
-    { id: 'sales',   label: '物販管理',     need: 'sales', soon: true },
+    { id: 'sales',   label: '物販管理',     need: 'sales' },
     { id: 'users',   label: '利用者管理',   need: 'users' },
   ];
 
@@ -285,7 +285,7 @@
         (v.id === view || (view === 'member' && v.id === 'members') ? ' aria-current="page"' : '') + '>' + v.label + '</button>';
     }).join('');
     ({ home: renderHome, overall: renderOverall, members: renderMembers, member: renderMember,
-       apps: renderApplications, changes: renderChanges, fee: renderFee, users: renderUsers }[view])();
+       apps: renderApplications, changes: renderChanges, fee: renderFee, sales: renderSales, users: renderUsers }[view])();
     window.scrollTo(0, 0);
   }
 
@@ -303,7 +303,7 @@
     apps:    '会員登録フォームの申込を確認して承認（承認すると予約できるようになります）',
     changes: '会員がフォームで送った登録内容の変更を確認して反映',
     fee:     '月会費の入金登録と未納の確認（年間一覧・月別）',
-    sales:   '物販の申込・受け渡し（準備中）',
+    sales:   '物販の注文・入金・受け渡しと、商品（注文フォーム）の登録',
     users:   'ポータルを使う人と役割の登録',
   };
 
@@ -1054,6 +1054,183 @@
         });
       };
     });
+  }
+
+  // ------------------------------------------------------------
+  // 物販管理：注文（入金・受け渡し）と商品（フォームに並ぶもの）
+  // ------------------------------------------------------------
+  function renderSales() {
+    st.slMode = st.slMode || 'orders';
+    el('view').innerHTML = '<div class="card"><div class="row">' +
+      '<div class="subtabs">' +
+      '<button type="button" class="btn sm" data-smode="orders" aria-pressed="' + (st.slMode === 'orders') + '">注文</button>' +
+      '<button type="button" class="btn sm" data-smode="products" aria-pressed="' + (st.slMode === 'products') + '">商品</button></div>' +
+      '<span class="grow"></span>' +
+      (st.slMode === 'orders'
+        ? '<label class="row muted"><input type="checkbox" id="sOpen"' + (st.slOpenOnly !== false ? ' checked' : '') + '> 未渡し・未納だけ表示</label>' : '') +
+      '</div></div><div id="sbody" class="muted">読み込み中…</div>';
+    Array.prototype.forEach.call(document.querySelectorAll('[data-smode]'), function (b) {
+      b.onclick = function () { st.slMode = b.getAttribute('data-smode'); renderSales(); };
+    });
+    if (el('sOpen')) el('sOpen').onchange = function () { st.slOpenOnly = this.checked; drawSales(); };
+    api('apiSalesList', [], function (res) { st.sl = res; if (st.view === 'sales') drawSales(); }, true);
+  }
+
+  function salesDone(res, msg) {
+    st.sl = res;
+    if (msg) toast(msg);
+    if (res.warn && res.warn.length) alert(res.warn.join('\n'));
+    drawSales();
+  }
+
+  function drawSales() {
+    if (!st.sl) return;
+    var r = st.sl;
+    var warn = function (html) {
+      return '<div class="banner" style="background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px">' + html + '</div>';
+    };
+    var head = (!r.formReady ? warn('注文フォームがまだありません。スプレッドシートのメニュー「出欠管理 → 物販の注文フォームを作る」を実行してください。') :
+        r.formSheet === false ? warn('注文フォームの回答シートが見つかりません。メニュー「出欠管理 → 物販の注文フォームを作る」をもう一度実行してください。') : '') +
+      (r.issues && r.issues.length ? warn('取り込めなかった注文が ' + r.issues.length + ' 件あります（回答シートの「取込状態」に理由があります）。<br>' +
+        r.issues.map(function (x) { return '・回答シートの' + x.row + '行目 → ' + esc(x.state); }).join('<br>')) : '');
+    if (st.slMode === 'products') return drawProducts(head);
+
+    var live = r.orders.filter(function (o) { return o.state !== '取消'; });
+    var unpaidOf = function (o) { return o.state !== '取消' && !o.pay && o.total > 0; };
+    var list = r.orders.filter(function (o) {
+      return st.slOpenOnly === false || (o.state !== '取消' && (!o.delivered || unpaidOf(o)));
+    });
+    var sum = function (a) { return a.reduce(function (s, o) { return s + (o.total || 0); }, 0); };
+    var unpaid = live.filter(unpaidOf);
+    el('sbody').className = '';
+    el('sbody').innerHTML = '<div class="card">' + head +
+      '<div class="stats" style="margin-bottom:12px">' + stat('注文', live.length + '件') +
+      stat('未渡し', live.filter(function (o) { return !o.delivered; }).length + '件') +
+      stat('未納', unpaid.length + '件') + stat('未納額', yen(sum(unpaid))) + '</div>' +
+      (list.length ? '<div class="tbl-wrap"><table><thead><tr><th>注文日</th><th>氏名</th><th>内容</th><th class="num">合計</th><th>支払</th><th>受け渡し</th><th></th></tr></thead><tbody>' +
+        list.map(function (o) {
+          var k = r.orders.indexOf(o);
+          var canceled = o.state === '取消';
+          var items = o.lines.map(function (l) {
+            return esc(l.product) + (l.size ? '（' + esc(l.size) + '）' : '') + '×' + l.qty;
+          }).join('<br>');
+          var pay = canceled ? '<span class="tag">注文取消</span>'
+            : o.pay && o.pay.state === '入金済' ? '<a href="#" data-spay="' + k + '"><span class="tag ok">✓ ' + esc(o.pay.date.slice(5).replace('-', '/')) + ' ' + esc(o.pay.method) + '</span></a>'
+            : o.pay ? '<a href="#" data-spay="' + k + '"><span class="tag">' + esc(o.pay.state) + '</span></a>'
+            : unpaidOf(o) ? '<button type="button" class="btn sm pri" data-spay="' + k + '">入金OK</button>' : '<span class="muted">－</span>';
+          var dlv = canceled ? '' : o.delivered
+            ? '<span class="tag ok">✓ 済</span> <span class="muted" style="font-size:12px">' + esc((o.deliveredAt || '').slice(5).replace('-', '/')) + '</span> <button type="button" class="btn sm" data-sundo="' + k + '">戻す</button>'
+            : '<button type="button" class="btn sm pri" data-sdlv="' + k + '">渡した</button>';
+          var act = canceled || o.pay ? '' : '<button type="button" class="btn sm" data-scancel="' + k + '">注文取消</button>';
+          var who = o.memberId ? '<a href="#" data-member="' + esc(o.memberId) + '">' + esc(o.name) + '</a>' : esc(o.name);
+          return '<tr' + (canceled ? ' style="opacity:.5"' : '') + '><td>' + esc(o.date) + '</td><td>' + who + '</td>' +
+            '<td style="white-space:normal">' + items + (o.note ? '<div class="muted" style="font-size:12px">' + esc(o.note) + '</div>' : '') + '</td>' +
+            '<td class="num">' + yen(o.total) + '</td><td>' + pay + '</td><td>' + dlv + '</td><td>' + act + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+        : '<div class="muted">' + (st.slOpenOnly === false ? 'まだ注文がありません。' : '未渡し・未納の注文はありません。') + '</div>') + '</div>';
+
+    var pick = function (b, attr) { return r.orders[Number(b.getAttribute(attr))]; };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-spay]'), function (b) {
+      b.onclick = function (ev) {
+        ev.preventDefault();
+        var o = pick(b, 'data-spay');
+        if (!o.pay) {
+          return payDialog([{ entryId: o.id, name: o.name, label: '物販 ' + o.date, amount: o.total, checked: true }],
+            function (res) { st.sl = res; drawSales(); },
+            function (entries, date, method, note, exempt) { return ['apiSalesPay', [entries, date, method, note, exempt]]; });
+        }
+        showModal('<h2>' + esc(o.name) + '　物販の代金</h2><div class="tbl-wrap"><table><tbody>' +
+          [['状態', o.pay.state], ['金額', yen(o.pay.amount)], ['入金日', o.pay.date], ['支払方法', o.pay.method],
+           ['受領者', o.pay.receiver], ['備考', o.pay.note]].map(function (x) {
+            return '<tr><th style="position:static">' + x[0] + '</th><td style="white-space:normal">' + esc(x[1] || '') + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          '<div class="row" style="margin-top:14px"><button type="button" class="btn" id="sPayCancel" style="color:var(--ng)">この入金を取り消す</button>' +
+          '<span class="grow"></span><button type="button" class="btn" data-close>閉じる</button></div>' +
+          '<div class="legend">記録は消えずに「取消」として残り、未納に戻ります。</div>');
+        el('sPayCancel').onclick = function () {
+          if (!confirm('この入金を取り消して、未納に戻します。よろしいですか？')) return;
+          api('apiSalesPayCancel', [o.id], function (res) { hideModal(); salesDone(res, '取り消しました'); });
+        };
+      };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-sdlv]'), function (b) {
+      b.onclick = function () {
+        var o = pick(b, 'data-sdlv');
+        api('apiSalesDeliver', [o.id, false], function (res) { salesDone(res, o.name + ' さんに渡しました'); });
+      };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-sundo]'), function (b) {
+      b.onclick = function () {
+        var o = pick(b, 'data-sundo');
+        if (!confirm('受け渡しを「未」に戻します。よろしいですか？')) return;
+        api('apiSalesDeliver', [o.id, true], function (res) { salesDone(res, '未に戻しました'); });
+      };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-scancel]'), function (b) {
+      b.onclick = function () {
+        var o = pick(b, 'data-scancel');
+        if (!confirm(o.name + ' さんの注文を取り消します。よろしいですか？')) return;
+        api('apiSalesCancel', [o.id], function (res) { salesDone(res, '注文を取り消しました'); });
+      };
+    });
+  }
+
+  function drawProducts(head) {
+    var r = st.sl;
+    el('sbody').className = '';
+    el('sbody').innerHTML = '<div class="card">' + head +
+      '<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">商品</h2>' +
+      '<button type="button" class="btn" id="sRefresh">写真をフォームに反映</button>' +
+      '<button type="button" class="btn pri" id="sNew">＋商品を登録</button></div>' +
+      '<div class="muted" style="margin-bottom:10px">状態が「販売中」の商品が、会員の注文フォームに並びます（会員は LINE で「申込・注文」と送ると開けます）。' +
+      '写真は商品ごとの「写真フォルダ」（Google ドライブ）に入れてから「写真をフォームに反映」を押してください。名前の順に最大5枚まで載ります。' +
+      (r.photoRoot ? '<br><a href="' + esc(r.photoRoot) + '" target="_blank" rel="noopener">写真のフォルダ（全体）を開く</a>' : '') + '</div>' +
+      (r.products.length ? '<div class="tbl-wrap"><table><thead><tr><th>商品ID</th><th>商品名</th><th class="num">単価</th><th>サイズ</th><th class="num">最大数量</th><th>状態</th><th>写真</th></tr></thead><tbody>' +
+        r.products.map(function (p, k) {
+          return '<tr class="click" data-prod="' + k + '"><td>' + esc(p.id) + '</td><td>' + esc(p.name) + '</td>' +
+            '<td class="num">' + (p.price == null ? '<span class="muted">未設定</span>' : yen(p.price)) + '</td>' +
+            '<td>' + esc(p.sizes.join('・') || '（なし）') + '</td><td class="num">' + p.max + '</td>' +
+            '<td>' + (p.state === '販売中' ? '<span class="tag ok">販売中</span>' : '<span class="tag">' + esc(p.state) + '</span>') + '</td>' +
+            '<td>' + (p.folder ? '<a href="' + esc(p.folder) + '" target="_blank" rel="noopener" data-nolink>フォルダを開く</a>' : '') + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+        : '<div class="muted">まだ商品がありません。「＋商品を登録」から登録してください。</div>') + '</div>';
+    el('sNew').onclick = function () { productDialog(null); };
+    el('sRefresh').onclick = function () {
+      api('apiSalesFormRefresh', [], function (res) { salesDone(res, '注文フォームを更新しました'); });
+    };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nolink]'), function (a) {
+      a.onclick = function (ev) { ev.stopPropagation(); };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-prod]'), function (tr) {
+      tr.onclick = function () { productDialog(r.products[Number(tr.getAttribute('data-prod'))]); };
+    });
+  }
+
+  /** 商品の登録・編集。p が null なら新規。 */
+  function productDialog(p) {
+    var x = p || { name: '', desc: '', price: '', sizes: [], max: 5, state: '販売中', order: '', note: '' };
+    var states = (st.sl && st.sl.states) || ['販売中', '停止'];
+    showModal('<h2>' + (p ? '商品を直す' : '商品を登録') + '</h2><form id="pdform" class="form">' +
+      '<label class="wide">商品名<input type="text" name="name" value="' + esc(x.name) + '" placeholder="例：武仁舘Tシャツ"></label>' +
+      '<label class="wide">説明<textarea name="desc" placeholder="例：綿100%。色は紺です。">' + esc(x.desc) + '</textarea></label>' +
+      '<label>単価（円）<input type="text" inputmode="numeric" name="price" value="' + (x.price == null ? '' : x.price) + '"></label>' +
+      '<label>1サイズあたりの最大数量<input type="number" min="1" max="20" name="max" value="' + esc(x.max) + '"></label>' +
+      '<label class="wide">サイズ（「,」で区切る。サイズがなければ空欄）<input type="text" name="sizes" value="' + esc(x.sizes.join(',')) + '" placeholder="例：130,140,150,S,M,L,XL"></label>' +
+      '<label>状態<select name="state">' + states.map(function (s) { return opt(s, s, x.state); }).join('') + '</select></label>' +
+      '<label>並び順（小さい順。空欄なら最後）<input type="text" inputmode="numeric" name="order" value="' + esc(x.order === 9999 ? '' : x.order) + '"></label>' +
+      '<label class="wide">備考（内部用・会員には表示しません）<textarea name="note">' + esc(x.note) + '</textarea></label></form>' +
+      '<div class="legend">保存すると注文フォームが自動で作り直されます（少し時間がかかります）。' +
+      '商品名を変えると、フォームでは別の質問として作り直されます。</div>' +
+      '<div class="row" style="margin-top:14px"><button type="button" class="btn pri" id="pdSave">保存する</button><span class="grow"></span>' +
+      '<button type="button" class="btn" data-close>閉じる</button></div>');
+    el('pdSave').onclick = function () {
+      var f = el('pdform').elements;
+      api('apiProductSave', [{ id: p ? p.id : '', name: f.name.value, desc: f.desc.value, price: f.price.value,
+        max: f.max.value, sizes: f.sizes.value, state: f.state.value, order: f.order.value, note: f.note.value }], function (res) {
+        hideModal();
+        salesDone(res, '保存しました');
+      });
+    };
   }
 
   function loadFee(fy) {
