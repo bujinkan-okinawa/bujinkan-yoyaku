@@ -873,6 +873,17 @@
           '<button type="button" class="btn sm" id="evCopy">URLをコピー</button><br>会員は LINE で「イベント」と送ると、本人の確認コード入りのフォームが届きます。</div>'
         : '<div class="banner" style="background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px">' +
           '申込フォームがまだありません。スプレッドシートのメニュー「出欠管理 → イベント申込フォームを作る」を実行してください。</div>') +
+      (r.formUrl && r.formSheet === false
+        ? '<div class="banner" style="background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px">' +
+          '申込フォームの回答シートが見つかりません。スプレッドシートのメニュー「出欠管理 → イベント申込フォームを作る」をもう一度実行してください。</div>'
+        : '') +
+      (r.issues && r.issues.length
+        ? '<div class="banner" style="background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px">' +
+          '取り込めなかった申込が ' + r.issues.length + ' 件あります（回答シートの「取込状態」に理由があります）。<br>' +
+          r.issues.map(function (x) {
+            return '・' + esc(x.name || '（氏名なし）') + '　' + esc(x.event || '（イベントなし）') + '　→ ' + esc(x.state) + '（回答シートの' + x.row + '行目）';
+          }).join('<br>') + '</div>'
+        : '') +
       (r.events.length ? '<div class="tbl-wrap"><table><thead><tr><th>開催日</th><th>イベント名</th><th>状態</th><th class="num">参加費</th>' +
         '<th class="num">申込</th><th class="num">入金</th><th class="num">未納</th></tr></thead><tbody>' +
         r.events.map(function (e) {
@@ -895,23 +906,30 @@
 
   /** イベントの登録・編集。ev が null なら新規。 */
   function eventDialog(ev) {
-    var e = ev || { name: '', date: '', fee: '', feeOther: '', deadline: '', state: '受付中', note: '' };
+    var e = ev || { name: '', date: '', fee: '', feeOther: '', deadline: '', state: '受付中', note: '',
+      summary: '', time: '', place: '', other: '' };
     var states = (st.ev && st.ev.states) || ['受付中', '締切', '終了', '中止'];
     showModal('<h2>' + (ev ? 'イベントを直す' : 'イベントを登録') + '</h2><form id="evform" class="form">' +
       '<label class="wide">イベント名<input type="text" name="name" value="' + esc(e.name) + '" placeholder="例：夏季合宿2026"></label>' +
+      '<label class="wide">概要<textarea name="summary" placeholder="例：年内最後の稽古です。稽古のあとに納会を行います。">' + esc(e.summary || '') + '</textarea></label>' +
       '<label>開催日<input type="date" name="date" value="' + esc(e.date) + '"></label>' +
+      '<label>時間<input type="text" name="time" value="' + esc(e.time || '') + '" placeholder="例：10:00〜12:00"></label>' +
+      '<label class="wide">場所<input type="text" name="place" value="' + esc(e.place || '') + '" placeholder="例：武仁舘 本部道場"></label>' +
       '<label>申込締切（空欄なら締切なし）<input type="date" name="deadline" value="' + esc(e.deadline) + '"></label>' +
       '<label>参加費（会員）<input type="text" inputmode="numeric" name="fee" value="' + (e.fee == null ? '' : e.fee) + '" placeholder="円"></label>' +
       '<label>参加費（会員以外）<input type="text" inputmode="numeric" name="feeOther" value="' + (e.feeOther == null ? '' : e.feeOther) + '" placeholder="空欄なら会員と同じ"></label>' +
       '<label>状態<select name="state">' + states.map(function (s) { return opt(s, s, e.state); }).join('') + '</select></label>' +
-      '<label class="wide">備考<textarea name="note">' + esc(e.note) + '</textarea></label></form>' +
-      '<div class="legend">状態が「受付中」で締切前のイベントだけが、申込フォームの選択肢に出ます。</div>' +
+      '<label class="wide">その他の案内<textarea name="other" placeholder="例：持ち物　道着・タオル・飲み物">' + esc(e.other || '') + '</textarea></label>' +
+      '<label class="wide">備考（内部用・申込者には表示しません）<textarea name="note">' + esc(e.note) + '</textarea></label></form>' +
+      '<div class="legend">状態が「受付中」で締切前のイベントだけが、申込フォームの選択肢に出ます。' +
+      '概要・日時・場所・参加費・締切・その他の案内は、申込フォームの説明文と LINE の案内に自動で載ります。</div>' +
       '<div class="row" style="margin-top:14px"><button type="button" class="btn pri" id="evSave">保存する</button><span class="grow"></span>' +
       '<button type="button" class="btn" data-close>閉じる</button></div>');
     el('evSave').onclick = function () {
       var f = el('evform').elements;
       var data = { id: ev ? ev.id : '', name: f.name.value, date: f.date.value, deadline: f.deadline.value,
-        fee: f.fee.value, feeOther: f.feeOther.value, state: f.state.value, note: f.note.value };
+        fee: f.fee.value, feeOther: f.feeOther.value, state: f.state.value, note: f.note.value,
+        summary: f.summary.value, time: f.time.value, place: f.place.value, other: f.other.value };
       api('apiEventSave', [data], function (res) {
         hideModal();
         toast('保存しました');
@@ -942,7 +960,8 @@
     el('fbody').innerHTML = '<div class="card"><div class="row" style="margin-bottom:8px">' +
       '<button type="button" class="btn sm" id="evBack">← イベント一覧</button><b class="grow" style="font-size:18px">' + esc(e.name) + '</b>' +
       '<button type="button" class="btn sm" id="evEdit">直す</button></div>' +
-      '<div class="muted">開催日 ' + esc(e.date) + (e.deadline ? '　締切 ' + esc(e.deadline) : '') + '　状態 ' + esc(e.state) +
+      (e.summary ? '<div style="white-space:pre-wrap;margin-bottom:4px">' + esc(e.summary) + '</div>' : '') +
+      '<div class="muted">開催日 ' + esc(e.date) + (e.time ? ' ' + esc(e.time) : '') + (e.place ? '　場所 ' + esc(e.place) : '') + (e.deadline ? '　締切 ' + esc(e.deadline) : '') + '　状態 ' + esc(e.state) +
       '　参加費 ' + (e.fee == null ? '未設定' : yen(e.fee)) + (e.feeOther != null && e.feeOther !== e.fee ? '（会員以外 ' + yen(e.feeOther) + '）' : '') + '</div>' +
       '<div class="stats" style="margin:12px 0">' + stat('申込', live.length + '人') + stat('入金', paid.length + '人') +
       stat('入金額', yen(sum(paid, function (x) { return x.pay.amount; }))) + stat('未納', unpaid.length + '人') +
