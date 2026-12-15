@@ -505,7 +505,7 @@
 
       var pills = list.slice(0, 2).map(function (s) {
         var k = stateOf(s);
-        var mark = k === 'booked' ? '✔' : k === 'adding' ? '＋' : '';
+        var mark = k === 'adding' ? '＋' : '';   // 予約済みは色（紺の塗り）だけで表す。✔ を付けると時刻が見えにくいため
         return '<span class="pill ' + k + '">' + mark + esc(s.start) + '</span>';
       }).join('');
       if (list.length > 2) pills += '<span class="pill more">他' + (list.length - 2) + '件</span>';
