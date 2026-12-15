@@ -888,7 +888,7 @@
         '<th class="num">申込</th><th class="num">入金</th><th class="num">未納</th></tr></thead><tbody>' +
         r.events.map(function (e) {
           var stTag = e.open ? '<span class="tag ok">受付中</span>' : '<span class="tag">' + esc(e.state === '受付中' ? '締切' : e.state) + '</span>';
-          return '<tr class="click" data-ev="' + esc(e.id) + '"><td>' + esc(e.date) + '</td><td>' + esc(e.name) + '</td><td>' + stTag + '</td>' +
+          return '<tr class="click" data-ev="' + esc(e.id) + '"><td>' + esc(e.date) + (e.endDate ? '〜' + esc(e.endDate.slice(5)) : '') + '</td><td>' + esc(e.name) + '</td><td>' + stTag + '</td>' +
             '<td class="num">' + (e.fee == null ? '<span class="muted">未設定</span>' : yen(e.fee)) + '</td><td class="num">' + e.n + '人</td>' +
             '<td class="num">' + e.paid + '人 ' + yen(e.paidSum) + '</td>' +
             '<td class="num">' + (e.unpaid ? '<b style="color:var(--ng)">' + e.unpaid + '人 ' + yen(e.unpaidSum) + '</b>' : '') + '</td></tr>';
@@ -907,12 +907,13 @@
   /** イベントの登録・編集。ev が null なら新規。 */
   function eventDialog(ev) {
     var e = ev || { name: '', date: '', fee: '', feeOther: '', deadline: '', state: '受付中', note: '',
-      summary: '', time: '', place: '', other: '' };
+      summary: '', time: '', place: '', other: '', endDate: '' };
     var states = (st.ev && st.ev.states) || ['受付中', '締切', '終了', '中止'];
     showModal('<h2>' + (ev ? 'イベントを直す' : 'イベントを登録') + '</h2><form id="evform" class="form">' +
       '<label class="wide">イベント名<input type="text" name="name" value="' + esc(e.name) + '" placeholder="例：夏季合宿2026"></label>' +
       '<label class="wide">概要<textarea name="summary" placeholder="例：年内最後の稽古です。稽古のあとに納会を行います。">' + esc(e.summary || '') + '</textarea></label>' +
-      '<label>開催日<input type="date" name="date" value="' + esc(e.date) + '"></label>' +
+      '<label>開催日（初日）<input type="date" name="date" value="' + esc(e.date) + '"></label>' +
+      '<label>終了日（数日にわたるときだけ。1日なら空欄）<input type="date" name="endDate" value="' + esc(e.endDate || '') + '"></label>' +
       '<label>時間<input type="text" name="time" value="' + esc(e.time || '') + '" placeholder="例：10:00〜12:00"></label>' +
       '<label class="wide">場所<input type="text" name="place" value="' + esc(e.place || '') + '" placeholder="例：武仁舘 本部道場"></label>' +
       '<label>申込締切（空欄なら締切なし）<input type="date" name="deadline" value="' + esc(e.deadline) + '"></label>' +
@@ -927,7 +928,7 @@
       '<button type="button" class="btn" data-close>閉じる</button></div>');
     el('evSave').onclick = function () {
       var f = el('evform').elements;
-      var data = { id: ev ? ev.id : '', name: f.name.value, date: f.date.value, deadline: f.deadline.value,
+      var data = { id: ev ? ev.id : '', name: f.name.value, date: f.date.value, endDate: f.endDate.value, deadline: f.deadline.value,
         fee: f.fee.value, feeOther: f.feeOther.value, state: f.state.value, note: f.note.value,
         summary: f.summary.value, time: f.time.value, place: f.place.value, other: f.other.value };
       api('apiEventSave', [data], function (res) {
@@ -962,7 +963,7 @@
       (can('notify') ? '<button type="button" class="btn sm" id="evNotify">LINEでお知らせ</button>' : '') +
       '<button type="button" class="btn sm" id="evEdit">直す</button></div>' +
       (e.summary ? '<div style="white-space:pre-wrap;margin-bottom:4px">' + esc(e.summary) + '</div>' : '') +
-      '<div class="muted">開催日 ' + esc(e.date) + (e.time ? ' ' + esc(e.time) : '') + (e.place ? '　場所 ' + esc(e.place) : '') + (e.deadline ? '　締切 ' + esc(e.deadline) : '') + '　状態 ' + esc(e.state) +
+      '<div class="muted">開催日 ' + esc(e.date) + (e.endDate ? '〜' + esc(e.endDate) : '') + (e.time ? ' ' + esc(e.time) : '') + (e.place ? '　場所 ' + esc(e.place) : '') + (e.deadline ? '　締切 ' + esc(e.deadline) : '') + '　状態 ' + esc(e.state) +
       '　参加費 ' + (e.fee == null ? '未設定' : yen(e.fee)) + (e.feeOther != null && e.feeOther !== e.fee ? '（会員以外 ' + yen(e.feeOther) + '）' : '') + '</div>' +
       '<div class="stats" style="margin:12px 0">' + stat('申込', live.length + '人') + stat('入金', paid.length + '人') +
       stat('入金額', yen(sum(paid, function (x) { return x.pay.amount; }))) + stat('未納', unpaid.length + '人') +
