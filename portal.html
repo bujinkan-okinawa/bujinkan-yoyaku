@@ -959,6 +959,7 @@
     el('fbody').className = '';
     el('fbody').innerHTML = '<div class="card"><div class="row" style="margin-bottom:8px">' +
       '<button type="button" class="btn sm" id="evBack">← イベント一覧</button><b class="grow" style="font-size:18px">' + esc(e.name) + '</b>' +
+      (can('notify') ? '<button type="button" class="btn sm" id="evNotify">LINEでお知らせ</button>' : '') +
       '<button type="button" class="btn sm" id="evEdit">直す</button></div>' +
       (e.summary ? '<div style="white-space:pre-wrap;margin-bottom:4px">' + esc(e.summary) + '</div>' : '') +
       '<div class="muted">開催日 ' + esc(e.date) + (e.time ? ' ' + esc(e.time) : '') + (e.place ? '　場所 ' + esc(e.place) : '') + (e.deadline ? '　締切 ' + esc(e.deadline) : '') + '　状態 ' + esc(e.state) +
@@ -990,6 +991,7 @@
 
     el('evBack').onclick = function () { st.evId = null; st.evDetail = null; loadEvents(); };
     el('evEdit').onclick = function () { eventDialog(e); };
+    if (el('evNotify')) el('evNotify').onclick = function () { notifyDialog('event', e.id); };
     el('evAdd').onclick = addEntryDialog;
     var pay = function (list) {
       payDialog(list.map(function (x) {
@@ -1180,6 +1182,7 @@
     el('sbody').className = '';
     el('sbody').innerHTML = '<div class="card">' + head +
       '<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">商品</h2>' +
+      (can('notify') ? '<button type="button" class="btn" id="sNotify">LINEでお知らせ</button>' : '') +
       '<button type="button" class="btn" id="sRefresh">写真をフォームに反映</button>' +
       '<button type="button" class="btn pri" id="sNew">＋商品を登録</button></div>' +
       '<div class="muted" style="margin-bottom:10px">状態が「販売中」の商品が、会員の注文フォームに並びます（会員は LINE で「申込・注文」と送ると開けます）。' +
@@ -1195,6 +1198,7 @@
         }).join('') + '</tbody></table></div>'
         : '<div class="muted">まだ商品がありません。「＋商品を登録」から登録してください。</div>') + '</div>';
     el('sNew').onclick = function () { productDialog(null); };
+    if (el('sNotify')) el('sNotify').onclick = function () { notifyDialog('sales', ''); };
     el('sRefresh').onclick = function () {
       api('apiSalesFormRefresh', [], function (res) { salesDone(res, '注文フォームを更新しました'); });
     };
@@ -1204,6 +1208,44 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-prod]'), function (tr) {
       tr.onclick = function () { productDialog(r.products[Number(tr.getAttribute('data-prod'))]); };
     });
+  }
+
+  // ------------------------------------------------------------
+  // LINEでお知らせ（イベント・物販）。文章の見本を直してから、在籍会員へ一斉に送ります
+  // ------------------------------------------------------------
+  function notifyDialog(kind, id) {
+    api('apiNotifyPreview', [kind, id], function (r) {
+      var last = r.last
+        ? '<div class="banner" style="background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px">' +
+          '前回 ' + esc(fmtAt(r.last.at)) + ' に ' + esc(r.last.by || '') + ' さんが ' + r.last.sent + '人に送りました。同じお知らせを何度も送らないよう気をつけてください。</div>'
+        : '';
+      var warn = r.warn
+        ? '<div class="banner" style="background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;margin-bottom:10px">' + esc(r.warn) + '</div>'
+        : '';
+      showModal('<h2>LINEでお知らせ</h2>' + warn + last +
+        '<div class="muted" style="margin-bottom:8px">送り先：LINE 連携している在籍中の会員 <b>' + r.count + '人</b>（1人に1通。LINE の無料で送れる数は1か月 ' + r.limit + '通が目安です）</div>' +
+        '<label class="wide">送る文章（直せます）<textarea id="ntext" rows="14" style="width:100%">' + esc(r.text) + '</textarea></label>' +
+        '<div class="row" style="margin-top:14px"><button type="button" class="btn pri" id="nSend">送る</button><span class="grow"></span>' +
+        '<button type="button" class="btn" data-close>閉じる</button></div>');
+      el('nSend').onclick = function () {
+        var text = el('ntext').value.trim();
+        if (!text) { toast('文章を入れてください', true); return; }
+        if (!confirm(r.count + '人の会員に LINE で送ります。送ったあとは取り消せません。よろしいですか？')) return;
+        el('nSend').disabled = true;
+        api('apiNotifySend', [kind, id, text], function (res) {
+          hideModal();
+          toast(res.sent + '人に送りました' + (res.failed ? '（' + res.failed + '人は送れませんでした）' : ''), !!res.failed);
+        });
+      };
+    });
+  }
+
+  /** ISO の日時を「2026/12/15 10:30」の形にします。 */
+  function fmtAt(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return String(iso || '');
+    var p = function (n) { return ('0' + n).slice(-2); };
+    return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
   /** 商品の登録・編集。p が null なら新規。 */
@@ -1506,7 +1548,7 @@
   // ------------------------------------------------------------
   var ROLE_NOTE = {
     '管理者': 'すべての画面と利用者の登録',
-    '事務':   '会員（個人情報を含む）の登録・編集、進級、出欠、徴収、物販',
+    '事務':   '会員（個人情報を含む）の登録・編集、進級、出欠、徴収、物販、LINEでのお知らせ',
     '会計':   '徴収管理と会員の基本情報',
     '指導者': '会員の基本情報（住所・電話などは見えません）、進級の登録、出欠',
   };
